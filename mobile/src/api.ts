@@ -3,6 +3,9 @@ const BASE = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api`;
 let token: string | null = null;
 let unauthorizedHandler: (() => void) | null = null;
 
+export const apiUrl = (path: string) => BASE + path;
+export const authHeaders = (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
+
 export const setToken = (t: string | null) => {
   token = t;
 };

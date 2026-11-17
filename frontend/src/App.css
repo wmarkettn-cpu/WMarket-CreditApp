@@ -1,34 +1,83 @@
-.App-logo {
-    height: 40vmin;
-    pointer-events: none;
+/* WMarket Crédits web — app-level helpers (fonts, motion, focus). */
+.wm-display {
+    font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .App-logo {
-        animation: App-logo-spin infinite 20s linear;
-    }
+.wm-display-medium {
+    font-family: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
 }
 
-.App-header {
-    background-color: #0f0f10;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-size: calc(10px + 2vmin);
-    color: white;
+.wm-focus:focus-visible {
+    outline: 2px solid #1c1c1e;
+    outline-offset: 2px;
 }
 
-.App-link {
-    color: #61dafb;
-}
-
-@keyframes App-logo-spin {
+@keyframes wm-rise {
     from {
-        transform: rotate(0deg);
+        opacity: 0;
+        transform: translateY(8px);
     }
     to {
-        transform: rotate(360deg);
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes wm-fade {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes wm-shake {
+    0%,
+    100% {
+        transform: translateX(0);
+    }
+    20%,
+    60% {
+        transform: translateX(-12px);
+    }
+    40%,
+    80% {
+        transform: translateX(12px);
+    }
+}
+
+.wm-rise {
+    animation: wm-rise 0.35s ease-out both;
+}
+
+.wm-fade {
+    animation: wm-fade 0.2s ease-out both;
+}
+
+.wm-sheet {
+    animation: wm-fade 0.2s ease-out both;
+}
+
+.wm-toast {
+    animation: wm-rise 0.25s ease-out both;
+}
+
+.wm-shake {
+    animation: wm-shake 0.4s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wm-rise,
+    .wm-fade,
+    .wm-sheet,
+    .wm-toast,
+    .wm-shake {
+        animation: none;
     }
 }

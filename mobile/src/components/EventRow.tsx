@@ -26,6 +26,8 @@ function describe(e: EventItem, c: ThemeColors): { label: string; icon: IconName
       return { label: "Crédit supprimé", icon: "trash", color: c.errorText, bg: c.errorSoft, sign: "" };
     case "advance_deleted":
       return { label: "Avance supprimée", icon: "trash", color: c.errorText, bg: c.errorSoft, sign: "" };
+    case "reminder_sent":
+      return { label: "Rappel WhatsApp envoyé", icon: "logo-whatsapp", color: c.successText, bg: c.successSoft, sign: "" };
     case "client_created":
       return { label: "Client ajouté", icon: "person-add", color: c.onSurfaceTertiary, bg: c.surfaceTertiary, sign: "" };
     case "client_edited":

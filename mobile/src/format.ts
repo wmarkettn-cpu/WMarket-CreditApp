@@ -47,6 +47,10 @@ export function formatTime(isoDateTime: string): string {
   return format(new Date(isoDateTime), "HH:mm");
 }
 
+export function formatDateTime(isoDateTime: string): string {
+  return format(new Date(isoDateTime), "dd/MM/yyyy 'à' HH:mm");
+}
+
 export function localDayOf(isoDateTime: string): string {
   return format(new Date(isoDateTime), "yyyy-MM-dd");
 }

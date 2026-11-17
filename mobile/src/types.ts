@@ -8,6 +8,7 @@ export type ClientSummary = {
   total_avance: number;
   reste: number;
   credits_count: number;
+  last_reminder_at: string | null;
 };
 
 export type AdvanceItem = {
@@ -39,7 +40,8 @@ export type EventType =
   | "credit_edited"
   | "credit_deleted"
   | "advance_added"
-  | "advance_deleted";
+  | "advance_deleted"
+  | "reminder_sent";
 
 export type EventItem = {
   id: string;
@@ -55,6 +57,8 @@ export type EventItem = {
 };
 
 export type Dashboard = {
+  reminders_due: number;
+  reminders_no_phone: number;
   total_reste: number;
   clients_with_debt: number;
   clients_count: number;
@@ -63,5 +67,17 @@ export type Dashboard = {
   top_debtors: { id: string; name: string; phone: string; reste: number }[];
   recent_events: EventItem[];
 };
+
+export type ReminderItem = {
+  id: string;
+  name: string;
+  phone: string;
+  reste: number;
+  oldest_date: string;
+  age_days: number;
+  last_reminder_at: string | null;
+};
+
+export type Reminders = { min_days: number; due: ReminderItem[]; no_phone: ReminderItem[] };
 
 export type ShopSettings = { shop_name: string; d17_number: string };

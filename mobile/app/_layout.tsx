@@ -29,6 +29,8 @@ function Gate() {
       <Stack.Screen name="credit-form" options={{ presentation: "modal" }} />
       <Stack.Screen name="advance-form" options={{ presentation: "modal" }} />
       <Stack.Screen name="settings" options={{ presentation: "modal" }} />
+      <Stack.Screen name="reminders" options={{ presentation: "modal" }} />
+      <Stack.Screen name="change-pin" options={{ presentation: "modal" }} />
     </Stack>
   );
 }

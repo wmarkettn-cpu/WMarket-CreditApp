@@ -7,7 +7,21 @@ Shop owner (single user) of the "WMarket" shop manages customer credits: clients
 ## Phases
 - **Phase 1: MVP core loop. DONE (2026-11)**: PIN lock, clients, credits per article, advances, Paiement global, client global balance, history, home summary.
 - **Phase 2: DONE (2026-11)**: WhatsApp reminder, shareable receipt (PDF + text), D17 payment info, settings, dashboard.
-- **Phase 3 (later)**: Web version mirroring the mobile app (separate specialist).
+- **Phase 3a: DONE (2026-11)**: Rappels groupés, Changer le PIN, Export Excel.
+  - Rappels groupés: clients whose oldest unpaid credit is older than 30 days; sequential WhatsApp flow; last_reminder_at stored and shown on the client page; "Sans téléphone" section.
+  - Changer le PIN: current/new/confirm; wrong attempts count toward the lockout.
+  - Export Excel: `GET /api/export.xlsx` built with openpyxl, sheets Crédits / Avances / Clients with TOTAL rows, file WMarket_Credits_AAAA-MM-JJ.xlsx; shared on mobile with expo-file-system + expo-sharing, downloaded on web.
+  - Toast moved to the top, below the header.
+- **Phase 3b: DONE (2026-11)**: React web version in `/app/frontend` (same backend, same `/api` endpoints, French UI, DT).
+  - Desktop sidebar (Accueil, Clients, Historique, Rappels, Paramètres, Verrouiller); bottom tab bar on phone browsers.
+  - Routes: `/`, `/clients`, `/clients/nouveau`, `/clients/:id`, `/clients/:id/modifier`, `/credit?clientId&creditId`, `/avance?clientId&creditId`, `/historique`, `/rappels`, `/parametres`, `/parametres/code-pin`.
+  - PIN pad (clicks or keyboard); token kept in memory only; re-locks after 1 min hidden tab or 1 min inactivity.
+  - Clients and credits shown as tables on desktop, cards on phone.
+  - WhatsApp opens `https://wa.me/216XXXXXXXX?text=…` in a new tab.
+  - Reçu: print dialog (« Enregistrer au format PDF »), WhatsApp text, copy to clipboard, Web Share.
+  - Excel: downloads the backend `.xlsx`.
+  - Rappels groupés: one WhatsApp tab per client, then « Suivant ».
+  - Web memory: `/app/memory/web/`.
 
 ## User persona
 See /app/memory/product/user.md. Tunisian shop owner (shoes, electronics, perfumes, snacks), French-speaking, previously used Excel (Client / Article / prix / Avance / Reste), sole user.
@@ -57,6 +71,5 @@ See /app/memory/product/user.md. Tunisian shop owner (shoes, electronics, perfum
 - Never reset the PIN.
 
 ## Backlog
-- P1: Phase 3 web version.
-- P2: grouped reminders (all clients overdue > 30 days), in-app PIN change, Excel/CSV export, import from the existing Excel file.
-- P2 (cosmetic): the toast briefly overlaps the first credit card's "Avance" button.
+- P2: import from the existing Excel file; WhatsApp Business API for automatic bulk sending.
+- Tests: iteration_3 (Phase 3a) passed; pytest 49/49 (tests/conftest.py cleans leftover TEST_ events).

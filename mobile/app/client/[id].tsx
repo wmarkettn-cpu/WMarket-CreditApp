@@ -12,7 +12,7 @@ import { CreditCard } from "@/src/components/CreditCard";
 import { EmptyState } from "@/src/components/EmptyState";
 import { EventRow } from "@/src/components/EventRow";
 import { ReceiptSheet } from "@/src/components/ReceiptSheet";
-import { formatDT } from "@/src/format";
+import { formatDateTime, formatDT } from "@/src/format";
 import { queryClient } from "@/src/query-client";
 import { reminderMessage, waUrl } from "@/src/receipt";
 import { useSettings } from "@/src/settings";
@@ -43,6 +43,9 @@ export default function ClientScreen() {
     if (!reminderUrl) return;
     try {
       await Linking.openURL(reminderUrl);
+      await api(`/clients/${id}/reminded`, "POST");
+      queryClient.invalidateQueries({ queryKey: ["client", id] });
+      queryClient.invalidateQueries({ queryKey: ["client-events", id] });
     } catch {
       toast("Impossible d'ouvrir WhatsApp", "error");
     }
@@ -190,6 +193,11 @@ export default function ClientScreen() {
                   : !c.phone
                     ? "Ajoutez un numéro de téléphone pour envoyer un rappel WhatsApp."
                     : "Numéro de téléphone invalide pour WhatsApp."}
+              </Text>
+            )}
+            {!!c.last_reminder_at && (
+              <Text testID="client-last-reminder" style={styles.hint}>
+                Dernier rappel le {formatDateTime(c.last_reminder_at)}
               </Text>
             )}
 

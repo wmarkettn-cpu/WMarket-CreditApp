@@ -1,7 +1,7 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { createContext, ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -28,10 +28,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {toast && (
         <Animated.View
           key={toast.id}
-          entering={FadeInDown}
-          exiting={FadeOutDown}
+          entering={FadeInUp}
+          exiting={FadeOutUp}
           pointerEvents="none"
-          style={[styles.wrap, { bottom: insets.bottom + 96 }]}
+          style={[styles.wrap, { top: insets.top + 60 }]}
         >
           <View testID="toast-message" style={styles.toast}>
             <Ionicons

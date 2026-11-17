@@ -94,6 +94,26 @@ export default function HomeScreen() {
           <QuickAction testID="home-new-credit-button" icon="cart" label="Nouveau crédit" onPress={() => router.push("/credit-form")} />
         </Animated.View>
 
+        <Pressable
+          testID="home-reminders-button"
+          onPress={() => router.push("/reminders")}
+          style={({ pressed }) => [styles.remBanner, pressed && styles.pressed]}
+        >
+          <View style={styles.remIcon}>
+            <Ionicons name="logo-whatsapp" size={22} color="#FFFFFF" />
+          </View>
+          <View style={styles.flex}>
+            <Text style={styles.remTitle}>Rappels groupés</Text>
+            <Text testID="home-reminders-count" style={styles.remSub}>
+              {d?.reminders_due
+                ? `${d.reminders_due} client${d.reminders_due > 1 ? "s" : ""} à relancer sur WhatsApp (+30 jours)`
+                : "Aucun client à relancer sur WhatsApp"}
+              {d?.reminders_no_phone ? ` · ${d.reminders_no_phone} sans téléphone` : ""}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </Pressable>
+
         {d && d.top_debtors.length > 0 && (
           <Animated.View entering={FadeInDown.delay(120).duration(350)} style={styles.section}>
             <Text style={styles.sectionTitle}>Ils doivent le plus</Text>
@@ -257,6 +277,18 @@ const useStyles = makeStyles((c) => ({
   divider: { borderTopWidth: 1, borderTopColor: c.divider },
   empty: { fontFamily: fonts.body, fontSize: 14, color: c.muted, paddingVertical: spacing.xl, textAlign: "center" },
   flex: { flex: 1 },
+  remBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: c.surfaceSecondary,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginTop: -spacing.sm,
+  },
+  remIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: "#1FA855", alignItems: "center", justifyContent: "center" },
+  remTitle: { fontFamily: fonts.bodyBold, fontSize: 16, color: c.onSurface },
+  remSub: { fontFamily: fonts.body, fontSize: 13, color: c.muted },
   statsRow: { flexDirection: "row", gap: spacing.md, marginTop: -spacing.sm },
   stat: { flex: 1, backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.xs },
   statLabel: { fontFamily: fonts.bodySemi, fontSize: 13, color: c.muted },

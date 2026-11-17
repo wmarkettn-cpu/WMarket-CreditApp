@@ -15,7 +15,12 @@ from typing import Annotated, Optional, List
 import bcrypt
 import jwt
 from bson import ObjectId
+from io import BytesIO
+
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Query
+from fastapi.responses import Response
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -109,6 +114,7 @@ class Client(BaseDocument):
     name: str
     phone: str = ""
     note: str = ""
+    last_reminder_at: Optional[str] = None
     created_at: str = Field(default_factory=now_iso)
 
 
@@ -329,6 +335,38 @@ async def auth_login(body: PinIn):
     return {"token": create_token()}
 
 
+class ChangePinIn(BaseModel):
+    current_pin: str
+    new_pin: str
+
+    @field_validator("current_pin", "new_pin")
+    @classmethod
+    def valid_pin(cls, v):
+        if not re.fullmatch(r"\d{4}", v):
+            raise ValueError("Le PIN doit contenir 4 chiffres")
+        return v
+
+
+@api.post("/auth/change-pin", dependencies=[auth])
+async def change_pin(body: ChangePinIn):
+    owner = await db.settings.find_one({"_id": OWNER_ID})
+    locked_until = owner.get("locked_until") if owner else None
+    if locked_until and datetime.fromisoformat(locked_until) > datetime.now(timezone.utc):
+        raise HTTPException(status_code=429, detail="Trop de tentatives. Réessayez dans quelques minutes.")
+    if not owner or not bcrypt.checkpw(body.current_pin.encode(), owner["pin_hash"].encode()):
+        failed = (owner or {}).get("failed", 0) + 1
+        update = {"failed": failed}
+        if failed >= MAX_ATTEMPTS:
+            update = {"failed": 0, "locked_until": (datetime.now(timezone.utc) + timedelta(minutes=LOCK_MINUTES)).isoformat()}
+        await db.settings.update_one({"_id": OWNER_ID}, {"$set": update})
+        raise HTTPException(status_code=400, detail="PIN actuel incorrect")
+    if body.new_pin == body.current_pin:
+        raise HTTPException(status_code=400, detail="Le nouveau PIN doit être différent de l'actuel")
+    pin_hash = bcrypt.hashpw(body.new_pin.encode(), bcrypt.gensalt()).decode()
+    await db.settings.update_one({"_id": OWNER_ID}, {"$set": {"pin_hash": pin_hash, "failed": 0, "locked_until": None}})
+    return {"ok": True}
+
+
 @api.get("/auth/me", dependencies=[auth])
 async def auth_me():
     return {"ok": True}
@@ -349,6 +387,7 @@ def client_out(c: Client, achats_m: int, avance_m: int, credits_count: int = 0) 
         "id": c.id, "name": c.name, "phone": c.phone, "note": c.note, "created_at": c.created_at,
         "total_achats": to_dt(achats_m), "total_avance": to_dt(avance_m),
         "reste": to_dt(achats_m - avance_m), "credits_count": credits_count,
+        "last_reminder_at": c.last_reminder_at,
     }
 
 
@@ -385,6 +424,69 @@ async def update_settings(body: ShopSettingsIn):
 
 
 # ---------------------------------------------------------------- dashboard
+def parse_ref_date(today_str: Optional[str]) -> date_cls:
+    if not today_str:
+        return date_cls.today()
+    try:
+        if not DATE_RE.match(today_str):
+            raise ValueError
+        return date_cls.fromisoformat(today_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Date invalide (AAAA-MM-JJ)")
+
+
+REMINDER_DAYS = 30
+
+
+def valid_wa_phone(phone: str) -> bool:
+    d = re.sub(r"\D", "", phone)
+    if d.startswith("00"):
+        d = d[2:]
+    return len(d) == 8 or len(d) >= 10
+
+
+async def reminder_lists(ref: date_cls) -> dict:
+    """Clients with unpaid credit whose oldest unpaid credit is older than REMINDER_DAYS."""
+    credit_docs = await db.credits.find({}).to_list(None)
+    paid = await sums_by("advances", "amount_m", "credit_id")
+    oldest: dict[str, str] = {}
+    reste: dict[str, int] = {}
+    for d in credit_docs:
+        cr = Credit.from_mongo(d)
+        r = cr.price_m - paid.get(cr.id, 0)
+        if r > 0:
+            reste[cr.client_id] = reste.get(cr.client_id, 0) + r
+            if cr.client_id not in oldest or cr.date < oldest[cr.client_id]:
+                oldest[cr.client_id] = cr.date
+    ages = {cid: (ref - date_cls.fromisoformat(dt)).days for cid, dt in oldest.items()}
+    due_ids = [cid for cid, age in ages.items() if age > REMINDER_DAYS]
+    docs = await db.clients.find({"_id": {"$in": [ObjectId(i) for i in due_ids]}}).to_list(None)
+    with_phone, no_phone = [], []
+    for doc in docs:
+        c = Client.from_mongo(doc)
+        item = {
+            "id": c.id, "name": c.name, "phone": c.phone, "reste": to_dt(reste[c.id]),
+            "oldest_date": oldest[c.id], "age_days": ages[c.id], "last_reminder_at": c.last_reminder_at,
+        }
+        (with_phone if valid_wa_phone(c.phone) else no_phone).append(item)
+    key = lambda x: (-x["age_days"], -x["reste"])
+    return {"min_days": REMINDER_DAYS, "due": sorted(with_phone, key=key), "no_phone": sorted(no_phone, key=key)}
+
+
+@api.get("/reminders", dependencies=[auth])
+async def reminders(today_str: Optional[str] = Query(None, alias="today")):
+    return await reminder_lists(parse_ref_date(today_str))
+
+
+@api.post("/clients/{client_id}/reminded", dependencies=[auth])
+async def mark_reminded(client_id: str):
+    c = await get_client_or_404(client_id)
+    ts = now_iso()
+    await db.clients.update_one({"_id": ObjectId(c.id)}, {"$set": {"last_reminder_at": ts}})
+    await log_event(client_id=c.id, client_name=c.name, type="reminder_sent")
+    return {"last_reminder_at": ts}
+
+
 def last_months(n: int, ref: date_cls) -> list[str]:
     out = []
     y, m = ref.year, ref.month
@@ -398,15 +500,7 @@ def last_months(n: int, ref: date_cls) -> list[str]:
 
 @api.get("/dashboard", dependencies=[auth])
 async def dashboard(today_str: Optional[str] = Query(None, alias="today")):
-    if today_str:
-        try:
-            if not DATE_RE.match(today_str):
-                raise ValueError
-            ref = date_cls.fromisoformat(today_str)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Date invalide (AAAA-MM-JJ)")
-    else:
-        ref = date_cls.today()
+    ref = parse_ref_date(today_str)
     achats = await sums_by("credits", "price_m", "client_id")
     avances = await sums_by("advances", "amount_m", "client_id")
     clients_count = await db.clients.count_documents({})
@@ -431,7 +525,10 @@ async def dashboard(today_str: Optional[str] = Query(None, alias="today")):
     monthly = [{"month": mo, "total": to_dt(by_month.get(mo, 0))} for mo in months]
 
     recent = await db.events.find({}).sort("created_at", -1).limit(5).to_list(5)
+    rl = await reminder_lists(ref)
     return {
+        "reminders_due": len(rl["due"]),
+        "reminders_no_phone": len(rl["no_phone"]),
         "total_reste": to_dt(total_reste),
         "clients_with_debt": debtors,
         "clients_count": clients_count,
@@ -659,6 +756,98 @@ async def global_payment(client_id: str, body: AdvanceIn):
 async def list_events(limit: int = Query(200, ge=1, le=1000)):
     docs = await db.events.find({}).sort("created_at", -1).limit(limit).to_list(limit)
     return [event_out(Event.from_mongo(d)) for d in docs]
+
+
+# ---------------------------------------------------------------- export
+HEADER_FILL = PatternFill("solid", fgColor="1C1C1E")
+HEADER_FONT = Font(bold=True, color="FFFFFF")
+TOTAL_FILL = PatternFill("solid", fgColor="FFF1E0")
+MONEY = '#,##0.000 "DT"'
+
+
+def write_sheet(ws, headers: list[str], rows: list[list], money_cols: set[int], total_cols: set[int], widths: list[int]):
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.fill, cell.font = HEADER_FILL, HEADER_FONT
+        cell.alignment = Alignment(vertical="center")
+    for r in rows:
+        ws.append(r)
+    total = ["TOTAL"] + [""] * (len(headers) - 1)
+    for col in total_cols:
+        total[col] = round(sum((r[col] or 0) for r in rows), 3)
+    ws.append(total)
+    for cell in ws[ws.max_row]:
+        cell.font, cell.fill = Font(bold=True), TOTAL_FILL
+    for row in ws.iter_rows(min_row=2):
+        for col in money_cols:
+            row[col].number_format = MONEY
+    for i, w in enumerate(widths):
+        ws.column_dimensions[chr(65 + i)].width = w
+    ws.freeze_panes = "A2"
+
+
+def fmt_date_fr(iso: str) -> str:
+    y, m, d = iso.split("-")
+    return f"{d}/{m}/{y}"
+
+
+@api.get("/export.xlsx", dependencies=[auth])
+async def export_xlsx(today_str: Optional[str] = Query(None, alias="today")):
+    ref = parse_ref_date(today_str)
+    clients = {str(d["_id"]): Client.from_mongo(d) for d in await db.clients.find({}).to_list(None)}
+    credits = [Credit.from_mongo(d) for d in await db.credits.find({}).to_list(None)]
+    advances = [Advance.from_mongo(d) for d in await db.advances.find({}).to_list(None)]
+    paid = {}
+    for a in advances:
+        paid[a.credit_id] = paid.get(a.credit_id, 0) + a.amount_m
+    credit_by_id = {cr.id: cr for cr in credits}
+    name = lambda cid: clients[cid].name if cid in clients else "?"
+
+    credits.sort(key=lambda cr: (name(cr.client_id).lower(), cr.date, cr.created_at))
+    credit_rows = []
+    for cr in credits:
+        p = paid.get(cr.id, 0)
+        c = clients.get(cr.client_id)
+        credit_rows.append([
+            name(cr.client_id), c.phone if c else "", cr.article, fmt_date_fr(cr.date),
+            to_dt(cr.price_m), to_dt(p), to_dt(cr.price_m - p), "Payé" if cr.price_m - p <= 0 else "Non payé",
+        ])
+
+    advances.sort(key=lambda a: (name(a.client_id).lower(), a.date, a.created_at))
+    adv_rows = [
+        [name(a.client_id), credit_by_id[a.credit_id].article if a.credit_id in credit_by_id else "?",
+         fmt_date_fr(a.date), to_dt(a.amount_m), a.note]
+        for a in advances
+    ]
+
+    per_client: dict[str, list[int]] = {}
+    for cr in credits:
+        t = per_client.setdefault(cr.client_id, [0, 0])
+        t[0] += cr.price_m
+        t[1] += paid.get(cr.id, 0)
+    client_rows = []
+    for c in sorted(clients.values(), key=lambda c: c.name.lower()):
+        a, v = per_client.get(c.id, [0, 0])
+        client_rows.append([c.name, c.phone, to_dt(a), to_dt(v), to_dt(a - v)])
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Crédits"
+    write_sheet(ws, ["Client", "Téléphone", "Article", "Date", "Prix", "Avance", "Reste", "Statut"],
+                credit_rows, {4, 5, 6}, {4, 5, 6}, [24, 14, 30, 12, 16, 16, 16, 12])
+    write_sheet(wb.create_sheet("Avances"), ["Client", "Article", "Date", "Montant", "Note"],
+                adv_rows, {3}, {3}, [24, 30, 12, 16, 30])
+    write_sheet(wb.create_sheet("Clients"), ["Client", "Téléphone", "Total achats", "Total avancé", "Reste total"],
+                client_rows, {2, 3, 4}, {2, 3, 4}, [24, 14, 18, 18, 18])
+
+    buf = BytesIO()
+    wb.save(buf)
+    fname = f"WMarket_Credits_{ref.isoformat()}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 app.include_router(api)
