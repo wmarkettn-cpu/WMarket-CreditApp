@@ -58,5 +58,10 @@ export type Dashboard = {
   total_reste: number;
   clients_with_debt: number;
   clients_count: number;
+  month_collections: number;
+  monthly: { month: string; total: number }[];
+  top_debtors: { id: string; name: string; phone: string; reste: number }[];
   recent_events: EventItem[];
 };
+
+export type ShopSettings = { shop_name: string; d17_number: string };

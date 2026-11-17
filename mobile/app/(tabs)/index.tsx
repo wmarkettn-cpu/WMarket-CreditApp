@@ -1,5 +1,7 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { fr } from "date-fns/locale";
 import { router } from "expo-router";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -8,7 +10,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/src/api";
 import { Button } from "@/src/components/Button";
 import { EventRow } from "@/src/components/EventRow";
-import { formatDayLabel, formatDT, todayISO } from "@/src/format";
+import { formatDayLabel, formatDT, isoToDate, todayISO } from "@/src/format";
+import { useSettings } from "@/src/settings";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Dashboard } from "@/src/types";
 
@@ -16,19 +19,22 @@ export default function HomeScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>("/dashboard") });
+  const q = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>(`/dashboard?today=${todayISO()}`) });
   const d = q.data;
+  const settings = useSettings();
 
   return (
     <View style={styles.root}>
       <View style={[styles.header, { paddingTop: insets.top + spacing.md }]}>
-        <View>
+        <View style={styles.flex}>
           <Text style={styles.date}>{formatDayLabel(todayISO())}</Text>
-          <Text style={styles.title}>WMarket</Text>
+          <Text testID="home-shop-name" style={styles.title} numberOfLines={1} adjustsFontSizeToFit>
+            {settings.data?.shop_name ?? "WMarket"}
+          </Text>
         </View>
-        <View style={styles.badge}>
-          <Ionicons name="storefront" size={22} color={colors.onBrandPrimary} />
-        </View>
+        <Pressable testID="home-settings-button" onPress={() => router.push("/settings")} style={styles.badge} hitSlop={6}>
+          <Ionicons name="settings-outline" size={22} color={colors.onBrandPrimary} />
+        </Pressable>
       </View>
 
       <ScrollView
@@ -68,10 +74,58 @@ export default function HomeScreen() {
           )}
         </Animated.View>
 
+        <Animated.View entering={FadeInDown.delay(40).duration(350)} style={styles.statsRow}>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Encaissé ce mois</Text>
+            <Text testID="home-month-collections" style={[styles.statValue, { color: colors.successText }]} numberOfLines={1} adjustsFontSizeToFit>
+              {formatDT(d?.month_collections ?? 0)}
+            </Text>
+          </View>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Clients débiteurs</Text>
+            <Text testID="home-debtors-count" style={[styles.statValue, { color: colors.warningText }]}>
+              {d?.clients_with_debt ?? 0}
+            </Text>
+          </View>
+        </Animated.View>
+
         <Animated.View entering={FadeInDown.delay(80).duration(350)} style={styles.actions}>
           <QuickAction testID="home-new-client-button" icon="person-add" label="Nouveau client" onPress={() => router.push("/client-form")} />
           <QuickAction testID="home-new-credit-button" icon="cart" label="Nouveau crédit" onPress={() => router.push("/credit-form")} />
         </Animated.View>
+
+        {d && d.top_debtors.length > 0 && (
+          <Animated.View entering={FadeInDown.delay(120).duration(350)} style={styles.section}>
+            <Text style={styles.sectionTitle}>Ils doivent le plus</Text>
+            <View style={styles.card} testID="home-top-debtors">
+              {d.top_debtors.map((t, i) => (
+                <Pressable
+                  key={t.id}
+                  testID={`home-top-debtor-${t.id}`}
+                  onPress={() => router.push(`/client/${t.id}`)}
+                  style={({ pressed }) => [styles.topRow, i > 0 && styles.divider, pressed && styles.pressed]}
+                >
+                  <Text style={styles.rank}>{i + 1}</Text>
+                  <View style={styles.flex}>
+                    <Text style={styles.topName} numberOfLines={1}>
+                      {t.name}
+                    </Text>
+                    {!!t.phone && <Text style={styles.topPhone}>{t.phone}</Text>}
+                  </View>
+                  <Text style={styles.topReste}>{formatDT(t.reste)}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+                </Pressable>
+              ))}
+            </View>
+          </Animated.View>
+        )}
+
+        {d && (
+          <Animated.View entering={FadeInDown.delay(140).duration(350)} style={styles.section}>
+            <Text style={styles.sectionTitle}>Encaissements · 6 mois</Text>
+            <MonthlyChart data={d.monthly} />
+          </Animated.View>
+        )}
 
         <Animated.View entering={FadeInDown.delay(160).duration(350)} style={styles.section}>
           <View style={styles.sectionHead}>
@@ -95,6 +149,46 @@ export default function HomeScreen() {
       </ScrollView>
     </View>
   );
+}
+
+function MonthlyChart({ data }: { data: Dashboard["monthly"] }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const max = Math.max(...data.map((m) => m.total), 1);
+  const total = data.reduce((s, m) => s + m.total, 0);
+  return (
+    <View style={styles.chartCard} testID="home-monthly-chart">
+      <View style={styles.chart}>
+        {data.map((m, i) => {
+          const current = i === data.length - 1;
+          const label = format(isoToDate(`${m.month}-01`), "MMM", { locale: fr }).replace(".", "");
+          return (
+            <View key={m.month} style={styles.barCol} testID={`home-chart-month-${m.month}`}>
+              <Text style={styles.barValue} numberOfLines={1} adjustsFontSizeToFit>
+                {m.total > 0 ? compact(m.total) : "–"}
+              </Text>
+              <View style={styles.barTrack}>
+                <View
+                  style={[
+                    styles.bar,
+                    { height: `${Math.max(m.total > 0 ? 6 : 0, (m.total / max) * 100)}%`, backgroundColor: current ? colors.success : colors.borderStrong },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.barLabel, current && styles.barLabelCurrent]}>{label}</Text>
+            </View>
+          );
+        })}
+      </View>
+      <Text style={styles.chartFoot}>Total 6 mois : {formatDT(total)}</Text>
+    </View>
+  );
+}
+
+/** Short bar label: 1250 → "1,3k", 850 → "850". */
+function compact(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",")}k`;
+  return String(Math.round(n));
 }
 
 function QuickAction({ icon, label, onPress, testID }: { icon: "person-add" | "cart"; label: string; onPress: () => void; testID: string }) {
@@ -162,4 +256,23 @@ const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, paddingHorizontal: spacing.lg },
   divider: { borderTopWidth: 1, borderTopColor: c.divider },
   empty: { fontFamily: fonts.body, fontSize: 14, color: c.muted, paddingVertical: spacing.xl, textAlign: "center" },
+  flex: { flex: 1 },
+  statsRow: { flexDirection: "row", gap: spacing.md, marginTop: -spacing.sm },
+  stat: { flex: 1, backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.xs },
+  statLabel: { fontFamily: fonts.bodySemi, fontSize: 13, color: c.muted },
+  statValue: { fontFamily: fonts.display, fontSize: 24 },
+  topRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 60 },
+  rank: { width: 24, fontFamily: fonts.display, fontSize: 16, color: c.muted },
+  topName: { fontFamily: fonts.bodyBold, fontSize: 15, color: c.onSurface },
+  topPhone: { fontFamily: fonts.body, fontSize: 12, color: c.muted },
+  topReste: { fontFamily: fonts.display, fontSize: 16, color: c.warningText },
+  chartCard: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
+  chart: { flexDirection: "row", gap: spacing.sm, height: 150 },
+  barCol: { flex: 1, alignItems: "center", gap: spacing.xs },
+  barValue: { fontFamily: fonts.displayMedium, fontSize: 11, color: c.onSurfaceTertiary, height: 16 },
+  barTrack: { flex: 1, width: "70%", justifyContent: "flex-end", backgroundColor: c.surface, borderRadius: radius.sm, overflow: "hidden" },
+  bar: { width: "100%", borderRadius: radius.sm },
+  barLabel: { fontFamily: fonts.bodySemi, fontSize: 12, color: c.muted, textTransform: "capitalize" },
+  barLabelCurrent: { color: c.onSurface, fontFamily: fonts.bodyBold },
+  chartFoot: { fontFamily: fonts.bodySemi, fontSize: 13, color: c.onSurfaceTertiary },
 }));

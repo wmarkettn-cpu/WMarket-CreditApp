@@ -2,7 +2,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useQuery } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
@@ -11,8 +11,11 @@ import { ConfirmModal } from "@/src/components/ConfirmModal";
 import { CreditCard } from "@/src/components/CreditCard";
 import { EmptyState } from "@/src/components/EmptyState";
 import { EventRow } from "@/src/components/EventRow";
+import { ReceiptSheet } from "@/src/components/ReceiptSheet";
 import { formatDT } from "@/src/format";
 import { queryClient } from "@/src/query-client";
+import { reminderMessage, waUrl } from "@/src/receipt";
+import { useSettings } from "@/src/settings";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { useToast } from "@/src/toast";
 import { ClientDetail, EventItem } from "@/src/types";
@@ -32,6 +35,18 @@ export default function ClientScreen() {
   const q = useQuery({ queryKey: ["client", id], queryFn: () => api<ClientDetail>(`/clients/${id}`) });
   const ev = useQuery({ queryKey: ["client-events", id], queryFn: () => api<EventItem[]>(`/clients/${id}/events`) });
   const c = q.data;
+  const settings = useSettings();
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const reminderUrl = c && settings.data && c.reste > 0 && c.phone ? waUrl(c.phone, reminderMessage(c, settings.data)) : null;
+
+  const openReminder = async () => {
+    if (!reminderUrl) return;
+    try {
+      await Linking.openURL(reminderUrl);
+    } catch {
+      toast("Impossible d'ouvrir WhatsApp", "error");
+    }
+  };
 
   const confirmDelete = async () => {
     if (!pending) return;
@@ -148,6 +163,36 @@ export default function ClientScreen() {
               {!!c.note && <Text style={styles.note}>{c.note}</Text>}
             </View>
 
+            <View style={styles.shareRow}>
+              <Button
+                testID="client-whatsapp-reminder-button"
+                label="Rappel WhatsApp"
+                icon="logo-whatsapp"
+                variant="whatsapp"
+                disabled={!reminderUrl}
+                onPress={openReminder}
+                style={styles.flex}
+              />
+              <Button
+                testID="client-receipt-button"
+                label="Reçu"
+                icon="document-text-outline"
+                variant="secondary"
+                disabled={c.credits.length === 0 || !settings.data}
+                onPress={() => setReceiptOpen(true)}
+                style={styles.receiptBtn}
+              />
+            </View>
+            {!reminderUrl && (
+              <Text testID="client-reminder-hint" style={styles.hint}>
+                {c.reste <= 0
+                  ? "Rien à rappeler : ce client a tout payé."
+                  : !c.phone
+                    ? "Ajoutez un numéro de téléphone pour envoyer un rappel WhatsApp."
+                    : "Numéro de téléphone invalide pour WhatsApp."}
+              </Text>
+            )}
+
             <View style={styles.segment}>
               {(["credits", "history"] as const).map((t) => (
                 <Pressable
@@ -229,6 +274,9 @@ export default function ClientScreen() {
         </>
       )}
 
+      {c && settings.data && (
+        <ReceiptSheet visible={receiptOpen} onClose={() => setReceiptOpen(false)} client={c} settings={settings.data} />
+      )}
       <ConfirmModal
         visible={!!pending}
         title={pending?.title ?? ""}
@@ -266,6 +314,9 @@ const useStyles = makeStyles((c) => ({
   sumCellLabel: { fontFamily: fonts.body, fontSize: 12, color: c.onSurfaceInverse, opacity: 0.7 },
   sumCellValue: { fontFamily: fonts.display, fontSize: 18, color: c.onSurfaceInverse },
   note: { fontFamily: fonts.body, fontSize: 13, color: c.onSurfaceInverse, opacity: 0.7, marginTop: spacing.md },
+  shareRow: { flexDirection: "row", gap: spacing.md },
+  receiptBtn: { paddingHorizontal: spacing.xl },
+  hint: { fontFamily: fonts.body, fontSize: 13, color: c.muted, paddingHorizontal: spacing.xs },
   segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.md, padding: 4, marginTop: spacing.sm },
   segBtn: { flex: 1, height: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   segActive: { backgroundColor: c.surfaceSecondary },

@@ -28,6 +28,7 @@ function Gate() {
       <Stack.Screen name="client-form" options={{ presentation: "modal" }} />
       <Stack.Screen name="credit-form" options={{ presentation: "modal" }} />
       <Stack.Screen name="advance-form" options={{ presentation: "modal" }} />
+      <Stack.Screen name="settings" options={{ presentation: "modal" }} />
     </Stack>
   );
 }

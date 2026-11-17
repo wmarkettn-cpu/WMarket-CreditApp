@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, StyleProp, Text, ViewStyle } from "react-
 
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Variant = "primary" | "success" | "secondary" | "danger";
+type Variant = "primary" | "success" | "secondary" | "danger" | "whatsapp";
 
 type Props = {
   label: string;
@@ -25,6 +25,8 @@ export function Button({ label, onPress, variant = "primary", icon, loading, dis
     success: { bg: colors.successText, fg: colors.onSuccess },
     secondary: { bg: colors.surfaceTertiary, fg: colors.onSurface },
     danger: { bg: colors.error, fg: colors.onError },
+    // WhatsApp brand color, identical in every theme
+    whatsapp: { bg: "#1FA855", fg: "#FFFFFF" },
   }[variant];
   const inactive = disabled || loading;
 

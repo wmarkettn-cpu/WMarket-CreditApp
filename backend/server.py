@@ -233,6 +233,31 @@ class AdvanceIn(BaseModel):
     _d = field_validator("date")(classmethod(lambda cls, v: _check_date(v)))
 
 
+class ShopSettingsIn(BaseModel):
+    shop_name: str
+    d17_number: str = ""
+
+    @field_validator("shop_name")
+    @classmethod
+    def shop_required(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("Le nom de la boutique est obligatoire")
+        return v
+
+    @field_validator("d17_number")
+    @classmethod
+    def d17_digits(cls, v):
+        v = re.sub(r"\s", "", v)
+        if v and not re.fullmatch(r"\d{8}", v):
+            raise ValueError("Le numéro D17 doit contenir 8 chiffres")
+        return v
+
+
+SHOP_ID = "shop"
+DEFAULT_SHOP = {"shop_name": "WMarket", "d17_number": "29845999"}
+
+
 # ---------------------------------------------------------------- auth
 def get_jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
@@ -346,20 +371,73 @@ async def credit_paid_m(credit_id: str) -> int:
     return sums.get(credit_id, 0)
 
 
+# ---------------------------------------------------------------- settings
+@api.get("/settings", dependencies=[auth])
+async def get_settings():
+    doc = await db.settings.find_one({"_id": SHOP_ID}) or {}
+    return {k: doc.get(k, v) for k, v in DEFAULT_SHOP.items()}
+
+
+@api.put("/settings", dependencies=[auth])
+async def update_settings(body: ShopSettingsIn):
+    await db.settings.update_one({"_id": SHOP_ID}, {"$set": body.model_dump()}, upsert=True)
+    return body.model_dump()
+
+
 # ---------------------------------------------------------------- dashboard
+def last_months(n: int, ref: date_cls) -> list[str]:
+    out = []
+    y, m = ref.year, ref.month
+    for _ in range(n):
+        out.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+    return list(reversed(out))
+
+
 @api.get("/dashboard", dependencies=[auth])
-async def dashboard():
+async def dashboard(today_str: Optional[str] = Query(None, alias="today")):
+    if today_str:
+        try:
+            if not DATE_RE.match(today_str):
+                raise ValueError
+            ref = date_cls.fromisoformat(today_str)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Date invalide (AAAA-MM-JJ)")
+    else:
+        ref = date_cls.today()
     achats = await sums_by("credits", "price_m", "client_id")
     avances = await sums_by("advances", "amount_m", "client_id")
     clients_count = await db.clients.count_documents({})
-    restes = [achats.get(cid, 0) - avances.get(cid, 0) for cid in achats]
-    total_reste = sum(r for r in restes if r > 0)
-    debtors = sum(1 for r in restes if r > 0)
+    restes = {cid: achats.get(cid, 0) - avances.get(cid, 0) for cid in achats}
+    total_reste = sum(r for r in restes.values() if r > 0)
+    debtors = sum(1 for r in restes.values() if r > 0)
+
+    top_ids = [cid for cid, r in sorted(restes.items(), key=lambda x: -x[1]) if r > 0][:5]
+    top_docs = await db.clients.find({"_id": {"$in": [ObjectId(i) for i in top_ids]}}).to_list(5)
+    names = {str(d["_id"]): Client.from_mongo(d) for d in top_docs}
+    top = [
+        {"id": cid, "name": names[cid].name, "phone": names[cid].phone, "reste": to_dt(restes[cid])}
+        for cid in top_ids if cid in names
+    ]
+
+    months = last_months(6, ref)
+    rows = await db.advances.aggregate([
+        {"$match": {"date": {"$gte": months[0] + "-01"}}},
+        {"$group": {"_id": {"$substrBytes": ["$date", 0, 7]}, "total": {"$sum": "$amount_m"}}},
+    ]).to_list(None)
+    by_month = {r["_id"]: r["total"] for r in rows}
+    monthly = [{"month": mo, "total": to_dt(by_month.get(mo, 0))} for mo in months]
+
     recent = await db.events.find({}).sort("created_at", -1).limit(5).to_list(5)
     return {
         "total_reste": to_dt(total_reste),
         "clients_with_debt": debtors,
         "clients_count": clients_count,
+        "month_collections": monthly[-1]["total"],
+        "monthly": monthly,
+        "top_debtors": top,
         "recent_events": [event_out(Event.from_mongo(e)) for e in recent],
     }
 

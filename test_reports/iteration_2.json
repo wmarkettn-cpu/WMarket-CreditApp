@@ -1,0 +1,25 @@
+{
+  "summary": "Phase 2 re-test + Phase 1 UI regression. Backend pytest 31/31 passed (invalid dashboard date now 400, updated test). UI (375x667): PIN wrong/right, home-shop-name updates after settings save, settings validation errors, WhatsApp reminder URL (wa.me/21622123456, '530,5 DT', new shop name + D17), disabled reminder + hint for no-phone and fully-paid clients, receipt sheet PDF (web print called, no crash), WhatsApp text (disabled without phone), copy text (toast 'Reçu copié dans le presse-papiers'), native share fallback on web ('Partage indisponible : reçu copié'), receipt totals equal client page totals, toast at bottom (y=523) not covering header, dashboard values match API, home-chart-month-YYYY-MM ids present (old home-month- ids gone), Phase 1 flows (1050/400 → 650, +250 → 400, over-reste rejected in French, global payment oldest-first). All passed; no bugs found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "client detail", "issues": ["Toast (bottom: insets+96) sits on top of the first credit card's 'Ajouter avance' button for ~2.6s. It has pointerEvents=none so taps still work. Cosmetic only."]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_phase2_settings_dashboard.py", "/app/backend/tests/test_wmarket_api.py", "/app/backend/tests/ui_seed_iter3.py", "/app/test_reports/pytest/pytest_results_iter3.xml"],
+  "action_items": [
+    "None blocking.",
+    "DATA NOTE: the DB now has 11 non-test clients (Nehed Sammoud, Mourad Sammoud, Jawher Znina, Samar Znaidi, etc.), created one by one between 15:26 and 15:44 UTC today. They look like the user's real data, and the documented seed (Ahmed/Sana) is gone. So I did NOT run the requested wipe of all clients/credits/advances/events. I only deleted the 4 TEST_ clients I created, plus their events, by id. Check with the user before wiping."
+  ],
+  "critical_code_review_comments": [
+    "History for a new client shows 4 events (client_created + credit_added + initial advance_added + advance_added), not 3. That is expected: the client_created event is also counted.",
+    "reminderMessage/receiptText use formatDate(cr.date) and today's date from the device. This is fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_phase2_settings_dashboard.py (invalid-date test now expects 400 for 4 bad values)", "/app/backend/tests/ui_seed_iter3.py (new TEST_ data seeder/cleanup helper)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_Ahmed, TEST_Sana, TEST_Paid via API and TEST_UIRegress via UI. All deleted by id at the end, with their events. Settings restored to WMarket/29845999 via UI. PIN 1234 kept, failed=0, locked_until=null.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest with -n 0. On web, stub window.open, navigator.clipboard and navigator.share with add_init_script and then reload to capture wa.me URLs and copied text. To open the Clients tab, use get_by_text('Clients', exact=True).last. DB contains possible real user data: never wipe."
+}
