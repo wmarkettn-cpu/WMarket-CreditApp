@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 1: Tested backend API (12 pytest tests, all pass, plus curl checks for lockout, CORS and tiny amounts) and the full Expo web UI at 375x667. Covered PIN wrong/right, reload re-lock, PIN first-launch setup with mismatch and confirm (PIN set back to 1234), client CRUD, search, empty-name error, credit 1050 with advance 400 giving reste 650, advance 250 giving reste 400, advance over reste rejected, client history and Historique tab, credit from Home with client picker, Paiement global split oldest-first with preview, credit edit with price below total avance rejected, advance/credit/client delete via confirm modal. Home total and client list balances were correct. Acceptance criteria all met. One UX bug: deleting a client keeps the spinner for about 8s before going back.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/clients/{id}/credits, POST /api/credits/{id}/advances, /global-payment", "issue": "Amounts below 0.0005 (e.g. price 0.0004) pass the gt=0 check but round to 0 millimes, so a 0 DT credit or advance is saved. Validate to_m(amount) > 0."},
+      {"endpoint": "CORS middleware", "issue": "CORS_ORIGINS='*' with allow_credentials=True: the server sends back any Origin (e.g. https://evil.com) with credentials allowed. Risk is low because auth uses a Bearer header, but explicit origins are better."},
+      {"endpoint": "PUT /api/credits/{id}", "issue": "CreditUpdate has no article validator. A whitespace-only article silently keeps the old one instead of returning 422 like create does."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "client/[id].tsx confirmDelete (client)", "issue": "After deleting a client, the confirm button spins for about 7.9s before router.back(). Cause: queryClient.invalidateQueries() refetches the active ['client', id] and ['client-events', id] queries, which now return 404, and the default React Query retry (3 with backoff 1s/2s/4s) is awaited. Fix: call router.back() before invalidating, or queryClient.removeQueries({queryKey:['client',id]}) and ['client-events',id] first, and/or set retry to skip 4xx errors in query-client.", "testID": "confirm-ok-button", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Client detail / forms", "issues": ["The success toast at the top covers the client name and header buttons for about 2s (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_wmarket_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Fix the slow client delete (about 8s): navigate back or remove the deleted client's queries before invalidateQueries, and/or disable retries on 404.",
+    "Backend: reject amounts that round to 0 millimes.",
+    "Optional: add an article validator to CreditUpdate; set explicit CORS origins."
+  ],
+  "critical_code_review_comments": [
+    "Auth: bcrypt hash starts with $2b$. Lockout works: 5x401, then 429, and the counter resets on success. Bearer JWT (no cookies), which suits a mobile app.",
+    "The global payment preview in advance-form reverses the client credit list (date desc, created_at desc). This matches the backend sort (date asc, created_at asc).",
+    "Re-lock unmounts the whole Stack, so any form in progress is lost on re-lock (acceptable).",
+    "Events of deleted clients stay in the global Historique by design."
+  ],
+  "updated_files": ["/app/backend/tests/test_wmarket_api.py"],
+  "success_rate": {"backend": "100%", "frontend": "97% (one slow client-delete UX bug)"},
+  "seed_data_creation": "All TEST_ clients were deleted by id. Orphan TEST_ events from deleted test clients were removed. The PIN was reset once to test setup and set back to 1234 via the UI. Login was checked afterwards. The lockout counter was reset after the 429 test. The DB is now empty apart from settings.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PIN 1234. Run pytest /app/backend/tests/test_wmarket_api.py. Tab navigation: use page.get_by_text('Clients'/'Historique', exact=True).last. Amounts in the UI use U+202F/nbsp separators, so normalise before comparing."
+}

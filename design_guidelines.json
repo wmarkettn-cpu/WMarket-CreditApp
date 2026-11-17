@@ -1,0 +1,167 @@
+{
+  "app_name": "WMarket Crédits",
+  "personality": "1 iOS-Native Clean (Variant: High-legibility utility for fast numeric entry)",
+  "personality_one_liner": "A highly legible, ultra-functional digital ledger that prioritizes quick numeric entry and immediate balance visibility without feeling like a spreadsheet.",
+  "color": {
+    "surface": "#F2F2F7",
+    "onSurface": "#1C1C1E",
+    "surfaceSecondary": "#FFFFFF",
+    "onSurfaceSecondary": "#1C1C1E",
+    "surfaceTertiary": "#E5E5EA",
+    "onSurfaceTertiary": "#3A3A3C",
+    "surfaceInverse": "#2C2C2E",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#1C1C1E",
+    "brandPrimary": "#1C1C1E",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#3A3A3C",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#E5E5EA",
+    "onBrandTertiary": "#1C1C1E",
+    "success": "#34C759",
+    "onSuccess": "#FFFFFF",
+    "warning": "#FF9500",
+    "onWarning": "#FFFFFF",
+    "error": "#FF3B30",
+    "onError": "#FFFFFF",
+    "border": "#E5E5EA",
+    "borderStrong": "#C7C7CC",
+    "muted": "#8E8E93"
+  },
+  "typography": {
+    "displayFontFamily": "SpaceGrotesk",
+    "textFontFamily": "PlusJakartaSans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24,
+      "3xl": 32,
+      "4xl": 40
+    }
+  },
+  "spacing": {
+    "rule": "Generous touch targets for busy shopkeeper, clean list grouping without dense spreadsheet look.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 1,
+  "navigation": "bottom_tabs",
+  "icon_set": "Ionicons",
+  "glassmorphism": {
+    "enabled": "true",
+    "do's": [
+      "Sticky headers over scrolling lists",
+      "Bottom tab bar background",
+      "Bottom sheet headers"
+    ],
+    "dont's": [
+      "List rows",
+      "Form inputs",
+      "Body content"
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "PIN Lock",
+      "purpose": "Secure authentication with a fast, large numeric keypad.",
+      "states": {
+        "loading": "Spinner during validation.",
+        "empty": "N/A",
+        "error": "Shake animation on dots, red text 'PIN incorrect'."
+      },
+      "layout": "Safe area top. Centered brand logo or lock icon. 4 dots indicator for PIN length. Bottom 50% of screen is a custom numeric keypad (3x4 grid) with oversized circular buttons (min 72x72) to allow rapid entry without looking."
+    },
+    {
+      "name": "Accueil (Home)",
+      "purpose": "High-level dashboard of total debts and quick entry points.",
+      "states": {
+        "loading": "Skeleton of hero card and quick actions.",
+        "empty": "Total Reste is 0.000 DT, showing 'Aucun crédit en cours'.",
+        "error": "Toast or inline retry button to reload dashboard stats."
+      },
+      "layout": "Hero card at the top using the abstract white texture background + light top-to-bottom scrim. Massive text showing 'Total Reste' in warning color (e.g. orange/red) if > 0. Secondary text: 'X clients avec crédit'. Below hero: Quick action grid (2 columns) for 'Nouveau Client' and 'Nouveau Crédit' using large square cards with brandTertiary tinted icons. Bottom section: Mini-feed of 3 most recent transactions."
+    },
+    {
+      "name": "Clients (List)",
+      "purpose": "Searchable directory of all clients owing money.",
+      "states": {
+        "loading": "List skeleton with avatar circles and text blocks.",
+        "empty": "Show 'notebook flat lay' image with text 'Aucun client ajouté'. CTA 'Ajouter un client'.",
+        "error": "Error loading clients, retry button."
+      },
+      "layout": "Sticky glass header with search bar (large input, clear icon). Flat list of clients. Each row: initials avatar (in surfaceTertiary circle), Name and Phone on left, Right aligned 'Reste' in bold SpaceGrotesk (warning color if >0, success green if 0). Sort by highest debt by default."
+    },
+    {
+      "name": "Client Detail",
+      "purpose": "Deep dive into a specific client's debts and process payments.",
+      "states": {
+        "loading": "Skeleton header and list.",
+        "empty": "No credits yet, show notebook illustration.",
+        "error": "Error loading client data."
+      },
+      "layout": "Sticky glass header with Client Name and massive 'Reste Total'. Scrollable content: A top summary row (Total Achats, Total Avancé). Then a 'Crédits' section. Each credit row: Article name, Date (muted), Prix, and status badge ('Payé' in green or 'Non Payé' in orange). Sticky bottom CTA container (glass) with 'Paiement Global' (Success Green) and 'Nouveau Crédit' (Brand Black). Use Bottom Sheet for Add Credit/Advance forms."
+    },
+    {
+      "name": "Historique",
+      "purpose": "Global audit trail of all actions (credits added, advances paid).",
+      "states": {
+        "loading": "Skeleton timeline.",
+        "empty": "No history yet. Show notebook illustration.",
+        "error": "Error loading timeline."
+      },
+      "layout": "Chronological feed list. Grouped by sticky date headers. Each row shows time, client name, action type, and amount. Credits added in text with warning color, payments/advances in success color. Divider between rows."
+    }
+  ],
+  "images": {
+    "hero_background": {
+      "url": "https://images.unsplash.com/photo-1588345921523-c2dcdb7f1dcd?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwxfHxtaW5pbWFsJTIwYWJzdHJhY3QlMjB3aGl0ZSUyMGdyYXklMjB0ZXh0dXJlJTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3OTQ5MjY4NjR8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "minimal white abstract wall texture"
+    },
+    "empty_state_notebook": {
+      "url": "https://images.pexels.com/photos/6991500/pexels-photo-6991500.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "An open spiral notebook with a pencil on a neutral beige background"
+    }
+  },
+  "haptics": {
+    "keypad_press": "light",
+    "tab_change": "light",
+    "add_credit_success": "success",
+    "payment_success": "success",
+    "error_shake": "error"
+  },
+  "instructions_to_main_agent": [
+    "Strictly avoid any blue, indigo, or purple tokens. The app uses a high-contrast monochromatic base (black/white/gray) with functional Red/Orange (warning/error for debts) and Green (success for payments).",
+    "Currency formatting is crucial: use SpaceGrotesk for all numbers and format as 'X XXX,XXX DT' (e.g., Tunisian Dinar with 3 decimals if needed, or follow local convention strictly).",
+    "Use @gorhom/bottom-sheet for the 'Add Credit', 'Add Advance', and 'Paiement Global' flows to keep the user in the context of the Client Detail screen.",
+    "Implement the PIN screen with a custom numeric keypad using large Touchables/Pressables (>=72x72) to allow fast, muscle-memory entry. Do not use the native OS keyboard for the PIN.",
+    "Ensure 'Paiement Global' logic can automatically distribute a lump sum across the oldest unpaid credits.",
+    "For the hero card on the Home screen, layer the `hero_background` image with a top-to-bottom LinearGradient scrim (transparent to surfaceInverse) so white text pops perfectly.",
+    "Load SpaceGrotesk and PlusJakartaSans via expo-font from local .ttf files. Do not use @expo-google-fonts.",
+    "Apply Glassmorphism (expo-blur) on the bottom tab bar and sticky headers when scrolling lists."
+  ]
+}
