@@ -1,4 +1,5 @@
-const BASE = `${process.env.REACT_APP_BACKEND_URL}/api`;
+// Empty in production: the API is served by the same site under /api (vercel.json).
+const BASE = `${process.env.REACT_APP_BACKEND_URL || ""}/api`;
 
 let token = null;
 let unauthorizedHandler = null;
