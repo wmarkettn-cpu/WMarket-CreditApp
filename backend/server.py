@@ -8,6 +8,7 @@ import asyncio
 import os
 import logging
 import re
+import unicodedata
 from contextlib import suppress
 from datetime import datetime, timezone, timedelta, date as date_cls
 from typing import Annotated, Optional, List
@@ -19,7 +20,7 @@ from io import BytesIO
 
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import Response
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
@@ -850,6 +851,288 @@ async def export_xlsx(today_str: Optional[str] = Query(None, alias="today")):
     )
 
 
+# ---------------------------------------------------------------- import
+IMPORT_MAX_BYTES = 5 * 1024 * 1024
+IMPORT_NOTE = "Import Excel"
+
+
+def _norm(v) -> str:
+    """Lowercase, accents removed, single spaces: used to match headers and names."""
+    s = unicodedata.normalize("NFKD", str(v or "")).encode("ascii", "ignore").decode()
+    return " ".join(s.lower().split())
+
+
+def _cell_str(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v).strip()
+
+
+def _cell_amount(v) -> Optional[int]:
+    """Cell -> millimes. None when empty, raises ValueError when not a number."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, (int, float)):
+        return to_m(v)
+    s = re.sub(r"(?i)\s|dt|tnd", "", str(v)).replace(",", ".")
+    return to_m(float(s))
+
+
+def _cell_date(v) -> Optional[str]:
+    """Cell -> ISO date. None when empty, raises ValueError when unreadable."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    if isinstance(v, date_cls):
+        return v.isoformat()
+    s = str(v).strip()
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", s)
+    if m:
+        return date_cls(int(m[3]), int(m[2]), int(m[1])).isoformat()
+    return date_cls.fromisoformat(s).isoformat()
+
+
+def _read_sheet(ws, columns: dict[str, tuple[str, ...]], required: set[str]) -> Optional[list[tuple[int, dict]]]:
+    """Rows of a sheet as {key: value}, columns matched by header name. None if the headers don't match."""
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    if not header:
+        return None
+    names = [_norm(h) for h in header]
+    idx = {}
+    for key, aliases in columns.items():
+        for i, n in enumerate(names):
+            if n in aliases:
+                idx[key] = i
+                break
+    if not required <= idx.keys():
+        return None
+    out = []
+    for n, row in enumerate(rows, start=2):
+        rec = {k: (row[i] if i < len(row) else None) for k, i in idx.items()}
+        first = _norm(rec.get("client"))
+        if first == "total":
+            continue
+        if all(v is None or (isinstance(v, str) and not v.strip()) for v in rec.values()):
+            continue
+        out.append((n, rec))
+    return out
+
+
+CREDIT_COLS = {
+    "client": ("client", "nom", "nom client"), "phone": ("telephone", "tel", "phone"),
+    "article": ("article", "produit"), "date": ("date",), "price": ("prix", "prix total", "montant"),
+    "avance": ("avance", "total avance", "avances"),
+}
+ADVANCE_COLS = {
+    "client": ("client", "nom"), "article": ("article", "produit"), "date": ("date",),
+    "amount": ("montant", "avance"), "note": ("note",),
+}
+CLIENT_COLS = {"client": ("client", "nom"), "phone": ("telephone", "tel", "phone")}
+
+
+@api.post("/import.xlsx", dependencies=[auth])
+async def import_xlsx(request: Request, dry_run: bool = Query(False)):
+    """Imports the export format (sheets Crédits / Avances / Clients).
+
+    Matching is by header name, so columns may be reordered. Existing clients are matched by name;
+    a credit already present (same client, article, date and price) is skipped, so re-importing an
+    export does not create duplicates. Any invalid row rejects the whole file: nothing is written.
+    """
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Fichier vide")
+    if len(data) > IMPORT_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Fichier trop volumineux (5 Mo maximum)")
+    try:
+        wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Fichier Excel illisible (.xlsx attendu)")
+
+    credit_rows = adv_rows = client_rows = None
+    credit_sheet = ""
+    for ws in wb.worksheets:
+        t = _norm(ws.title)
+        if credit_rows is None and t.startswith("credit"):
+            credit_rows, credit_sheet = _read_sheet(ws, CREDIT_COLS, {"client", "article", "price"}), ws.title
+        elif adv_rows is None and t.startswith("avance"):
+            adv_rows = _read_sheet(ws, ADVANCE_COLS, {"client", "article", "amount"})
+        elif client_rows is None and t.startswith("client"):
+            client_rows = _read_sheet(ws, CLIENT_COLS, {"client"})
+    if credit_rows is None:
+        # Not our export: take the first sheet that has Client / Article / Prix columns.
+        for ws in wb.worksheets:
+            credit_rows = _read_sheet(ws, CREDIT_COLS, {"client", "article", "price"})
+            if credit_rows is not None:
+                credit_sheet = ws.title
+                break
+    if credit_rows is None:
+        raise HTTPException(status_code=400, detail="Feuille « Crédits » introuvable (colonnes Client, Article, Prix requises)")
+
+    errors: list[str] = []
+    ref_today = today()
+
+    # Clients: existing ones by name, new ones from every sheet.
+    existing = {_norm(d["name"]): Client.from_mongo(d) for d in await db.clients.find({}).to_list(None)}
+    new_clients: dict[str, Client] = {}
+    phone_updates: dict[str, str] = {}
+
+    def client_for(name: str, phone: str = "") -> Client:
+        key = _norm(name)
+        c = existing.get(key) or new_clients.get(key)
+        if c is None:
+            c = Client(id=str(ObjectId()), name=" ".join(name.split()), phone=phone)
+            new_clients[key] = c
+        elif phone and not c.phone:
+            c.phone = phone
+            if key in existing:
+                phone_updates[c.id] = phone
+        return c
+
+    for n, r in client_rows or []:
+        name = _cell_str(r.get("client"))
+        if not name:
+            errors.append(f"Clients, ligne {n} : nom du client manquant")
+            continue
+        client_for(name, _cell_str(r.get("phone")))
+
+    # Credits.
+    existing_credits = {
+        (d["client_id"], _norm(d["article"]), d["date"], d["price_m"])
+        for d in await db.credits.find({}, {"client_id": 1, "article": 1, "date": 1, "price_m": 1}).to_list(None)
+    }
+    credits: list[tuple[Credit, int, Client]] = []  # (credit, avance_m from the Avance column, client)
+    skipped = 0
+    skipped_avances: list[tuple[Client, str, int]] = []
+    for n, r in credit_rows:
+        where = f"{credit_sheet}, ligne {n}"
+        name, article = _cell_str(r.get("client")), _cell_str(r.get("article"))
+        if not name:
+            errors.append(f"{where} : nom du client manquant")
+            continue
+        if not article:
+            errors.append(f"{where} : article manquant")
+            continue
+        try:
+            price_m = _cell_amount(r.get("price"))
+        except ValueError:
+            errors.append(f"{where} : prix invalide ({r.get('price')})")
+            continue
+        if not price_m or price_m <= 0:
+            errors.append(f"{where} : le prix doit être supérieur à 0")
+            continue
+        try:
+            avance_m = _cell_amount(r.get("avance")) or 0
+        except ValueError:
+            errors.append(f"{where} : avance invalide ({r.get('avance')})")
+            continue
+        if avance_m < 0 or avance_m > price_m:
+            errors.append(f"{where} : l'avance doit être entre 0 et le prix")
+            continue
+        try:
+            d = _cell_date(r.get("date")) or ref_today
+        except (ValueError, TypeError):
+            errors.append(f"{where} : date invalide ({r.get('date')}), format JJ/MM/AAAA attendu")
+            continue
+        c = client_for(name, _cell_str(r.get("phone")))
+        key = (c.id, _norm(article), d, price_m)
+        if key in existing_credits:
+            skipped += 1
+            skipped_avances.append((c, _norm(article), avance_m))
+            continue
+        credits.append((Credit(id=str(ObjectId()), client_id=c.id, article=" ".join(article.split()), price_m=price_m, date=d), avance_m, c))
+
+    # Advances: detail rows from the Avances sheet, matched to credits by client + article.
+    pool: dict[tuple[str, str], list[list]] = {}  # (client, article) -> [[amount_m, date, note, row], ...]
+    for n, r in adv_rows or []:
+        where = f"Avances, ligne {n}"
+        try:
+            amount_m = _cell_amount(r.get("amount"))
+        except ValueError:
+            errors.append(f"{where} : montant invalide ({r.get('amount')})")
+            continue
+        if not amount_m or amount_m <= 0:
+            continue
+        try:
+            d = _cell_date(r.get("date"))
+        except (ValueError, TypeError):
+            errors.append(f"{where} : date invalide ({r.get('date')}), format JJ/MM/AAAA attendu")
+            continue
+        key = (_norm(r.get("client")), _norm(r.get("article")))
+        pool.setdefault(key, []).append([amount_m, d, _cell_str(r.get("note")), n])
+
+    if errors:
+        if dry_run:
+            return {"ok": False, "errors": errors[:50], "error_count": len(errors)}
+        raise HTTPException(status_code=400, detail=" · ".join(errors[:10]))
+
+    # Advance rows of skipped (already present) credits are used up first, so they are not
+    # attached to another credit with the same article.
+    for c, article_key, need in skipped_avances:
+        rows = pool.get((_norm(c.name), article_key), [])
+        while need > 0 and rows:
+            part = min(rows[0][0], need)
+            need -= part
+            if part == rows[0][0]:
+                rows.pop(0)
+            else:
+                rows[0][0] -= part
+
+    advances: list[tuple[Advance, Credit, Client]] = []
+    for cr, need, c in credits:
+        rows = pool.get((_norm(c.name), _norm(cr.article)), [])
+        while need > 0 and rows:
+            amount_m, d, note, _ = rows[0]
+            part = min(amount_m, need)
+            advances.append((Advance(credit_id=cr.id, client_id=c.id, amount_m=part, date=d or cr.date, note=note or IMPORT_NOTE), cr, c))
+            need -= part
+            if part == amount_m:
+                rows.pop(0)
+            else:
+                rows[0][0] = amount_m - part
+        if need > 0:
+            advances.append((Advance(credit_id=cr.id, client_id=c.id, amount_m=need, date=cr.date, note=IMPORT_NOTE), cr, c))
+
+    created = list(new_clients.values())
+    summary = {
+        "ok": True,
+        "clients_new": len(created),
+        "clients_updated": len(phone_updates),
+        "credits": len(credits),
+        "advances": len(advances),
+        "skipped": skipped,
+        "total_price": to_dt(sum(cr.price_m for cr, _, _ in credits)),
+        "total_avance": to_dt(sum(a.amount_m for a, _, _ in advances)),
+    }
+    if dry_run:
+        return summary
+
+    events = []
+    for c in created:
+        events.append(Event(client_id=c.id, client_name=c.name, type="client_created", details=IMPORT_NOTE).to_mongo())
+    for cr, _, c in credits:
+        events.append(Event(client_id=c.id, client_name=c.name, type="credit_added", article=cr.article,
+                            credit_id=cr.id, amount_m=cr.price_m, date=cr.date, details=IMPORT_NOTE).to_mongo())
+    for a, cr, c in advances:
+        events.append(Event(client_id=c.id, client_name=c.name, type="advance_added", article=cr.article,
+                            credit_id=cr.id, amount_m=a.amount_m, date=a.date, details=a.note).to_mongo())
+
+    if created:
+        await db.clients.insert_many([c.to_mongo() for c in created])
+    for cid, phone in phone_updates.items():
+        await db.clients.update_one({"_id": ObjectId(cid)}, {"$set": {"phone": phone}})
+    if credits:
+        await db.credits.insert_many([cr.to_mongo() for cr, _, _ in credits])
+    if advances:
+        await db.advances.insert_many([a.to_mongo() for a, _, _ in advances])
+    if events:
+        await db.events.insert_many(events)
+    return summary
+
+
 app.include_router(api)
 
 app.add_middleware(
@@ -871,7 +1154,9 @@ async def start_index_build():
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    app.state.index_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
+    task = getattr(app.state, "index_task", None)  # absent when the host skipped startup (serverless)
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     client.close()
